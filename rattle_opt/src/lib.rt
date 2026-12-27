@@ -1,0 +1,115 @@
+// SPDX-License-Identifier: MIT
+#![targets("x86_64-linux")]
+#![total]
+
+//! C ABI bridge exporting proved `nanort_base` and `nanort_opt` kernels
+//! into `libnanort_rattle.so` (0 axioms, 0 `unsafe`).
+
+use nanort_base::{
+    sah_bin_accumulate_3axis_base, sah_bin_assign_3axis_base, sah_bin_idx_base,
+};
+use nanort_opt::{
+    sah_bin_accumulate_3axis_opt, sah_bin_assign_3axis_opt, sah_bin_idx_opt,
+};
+
+#[unsafe(no_mangle)]
+pub extern "C" fn nanort_rattle_sah_bin_idx_base(axis: u32, idx: u32, bin_size: u32) -> u32
+    requires { (axis < 3) × (idx < bin_size) × (bin_size ≤ 0x15555555) }
+    ensures { result ≡ axis * bin_size + idx }
+{
+    sah_bin_idx_base(axis, idx, bin_size)
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn nanort_rattle_sah_bin_idx_opt(axis: u32, idx: u32, bin_size: u32) -> u32
+    requires { (axis < 3) × (idx < bin_size) × (bin_size ≤ 0x15555555) }
+    ensures { result ≡ axis * bin_size + idx }
+{
+    sah_bin_idx_opt(axis, idx, bin_size)
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn nanort_rattle_sah_assign_3axis_base(
+    qx: &[i32],
+    qy: &[i32],
+    qz: &[i32],
+    bin_size: u32,
+    out_x: &mut [u32],
+    out_y: &mut [u32],
+    out_z: &mut [u32],
+)
+    requires {
+        (1 ≤ bin_size)
+        × (bin_size ≤ 0x15555555)
+        × (length qy.now ≡ length qx.now)
+        × (length qz.now ≡ length qx.now)
+        × (length out_x.old ≡ length qx.now)
+        × (length out_y.old ≡ length qx.now)
+        × (length out_z.old ≡ length qx.now)
+    }
+{
+    sah_bin_assign_3axis_base(qx, qy, qz, bin_size, out_x, out_y, out_z);
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn nanort_rattle_sah_assign_3axis_opt(
+    qx: &[i32],
+    qy: &[i32],
+    qz: &[i32],
+    bin_size: u32,
+    out_x: &mut [u32],
+    out_y: &mut [u32],
+    out_z: &mut [u32],
+)
+    requires {
+        (1 ≤ bin_size)
+        × (bin_size ≤ 0x15555555)
+        × (length qy.now ≡ length qx.now)
+        × (length qz.now ≡ length qx.now)
+        × (length out_x.old ≡ length qx.now)
+        × (length out_y.old ≡ length qx.now)
+        × (length out_z.old ≡ length qx.now)
+    }
+{
+    sah_bin_assign_3axis_opt(qx, qy, qz, bin_size, out_x, out_y, out_z);
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn nanort_rattle_sah_accum_3axis_base(
+    qx: &[i32],
+    qy: &[i32],
+    qz: &[i32],
+    bin_size: u32,
+    counts: &mut [u32],
+)
+    requires {
+        (1 ≤ bin_size)
+        × (bin_size ≤ 0x15555555)
+        × (length qy.now ≡ length qx.now)
+        × (length qz.now ≡ length qx.now)
+        × (length counts.old ≡ 3 * bin_size)
+        × (length qx.now ≤ 0xffffffff)
+    }
+{
+    sah_bin_accumulate_3axis_base(qx, qy, qz, bin_size, counts);
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn nanort_rattle_sah_accum_3axis_opt(
+    qx: &[i32],
+    qy: &[i32],
+    qz: &[i32],
+    bin_size: u32,
+    counts: &mut [u32],
+)
+    requires {
+        (1 ≤ bin_size)
+        × (bin_size ≤ 0x15555555)
+        × (length qy.now ≡ length qx.now)
+        × (length qz.now ≡ length qx.now)
+        × (length counts.old ≡ 3 * bin_size)
+        × (length qx.now ≤ 0xffffffff)
+    }
+{
+    sah_bin_accumulate_3axis_opt(qx, qy, qz, bin_size, counts);
+}

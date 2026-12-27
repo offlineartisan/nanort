@@ -1,0 +1,41 @@
+-- SPDX-License-Identifier: MIT
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Rattle.nanort_base.crate.given use
+    sah_bin_accumulate_3axis_base-given, sah_bin_assign_3axis_base-given
+from Rattle.nanort_base.specs use
+    accum_3axis_prefix, sah_bin_idx, sah_clamp_bin, zeroed_prefix
+from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from RattleGenerated.Prelude use length, pos, ◌≡◌
+from native.List use get_or, length
+
+abbrev pub sah_bin_assign_3axis_base {𝓁} : sah_bin_assign_3axis_base-given {𝓁, _}
+sah_bin_assign_3axis_base = record {
+  assign_base = λ now.
+    (now.i ≤ length now.qx.now)
+    × (length now.out_x.old ≡ length now.qx.now)
+    × (length now.out_y.old ≡ length now.qx.now)
+    × (length now.out_z.old ≡ length now.qx.now)
+    × ((k : ℕ) → k < now.i →
+        get_or now.out_x.old k 0 ≡ sah_bin_idx 0 (sah_clamp_bin (get_or now.qx.now k (pos 0)) now.bin_size) now.bin_size)
+    × ((k : ℕ) → k < now.i →
+        get_or now.out_y.old k 0 ≡ sah_bin_idx 1 (sah_clamp_bin (get_or now.qy.now k (pos 0)) now.bin_size) now.bin_size)
+    × ((k : ℕ) → k < now.i →
+        get_or now.out_z.old k 0 ≡ sah_bin_idx 2 (sah_clamp_bin (get_or now.qz.now k (pos 0)) now.bin_size) now.bin_size);
+  assign_base-measure = λ now. length now.qx - now.i;
+}
+
+abbrev pub sah_bin_accumulate_3axis_base {𝓁} : sah_bin_accumulate_3axis_base-given {𝓁, _}
+sah_bin_accumulate_3axis_base = record {
+  zero_base = λ now.
+    (now.z ≤ length now.counts.old)
+    × (length now.counts.old ≡ 3 * now.bin_size)
+    × (now.counts.old ≡ zeroed_prefix now.z now.args.counts.old);
+  zero_base-measure = λ now. length now.counts - now.z;
+  acc_base = λ now.
+    (now.i ≤ length now.qx.now)
+    × (length now.counts.old ≡ 3 * now.bin_size)
+    × (now.counts.old ≡ accum_3axis_prefix now.i now.qx.now now.qy.now now.qz.now now.bin_size (zeroed_prefix (3 * now.bin_size) now.args.counts.old));
+  acc_base-measure = λ now. length now.qx - now.i;
+}

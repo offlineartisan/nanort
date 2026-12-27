@@ -1,0 +1,219 @@
+// SPDX-License-Identifier: MIT
+#![targets("x86_64-linux")]
+#![total]
+
+//! Formally proved Regime A reference kernels (`#![total]`, `proved = True`, 0 axioms, 0 `unsafe`)
+//! for `lighttransport/nanort`'s 3-axis SAH bin indexing and contribution logic (`nanort.h:1304-1357`).
+//!
+//! Directly models:
+//! - `sah_clamp_bin_base`: `std::min(bin_size - 1, unsigned(std::max(0, q)))`
+//! - `sah_bin_idx_base`: `axis * bin_size + idx < 3 * bin_size` (using `dsp_core` `GridIndex.idx2d_lt`)
+//! - `sah_bin_idx_checked_base`: models the fixed `if (bin_idx < bins->bin.size())` guard (3 * bin_size),
+//!   proving Y (`axis = 1`) and Z (`axis = 2`) bins are never dropped.
+//! - `sah_bin_assign_3axis_base`: batch 3-axis bin index assignment into disjoint ranges
+//!   `[0, B)`, `[B, 2B)`, `[2B, 3B)`.
+//! - `sah_bin_accumulate_3axis_base`: batch 3-axis SAH bin count accumulation with zero dropped Y/Z bins.
+
+ghost { from native.List use get_elem?, get_or, set };
+
+// Maximum bin_size such that `3 * bin_size` fits strictly in `u32` (3 * 0x1555_5555 = 0x3fff_ffff).
+// Matches `BinBuffer::BinBuffer(size)` allocating `3 * size` entries.
+pub const MAX_BIN_SIZE: u32 = 0x1555_5555_u32;
+
+/// Clamp a signed quantized center coordinate into `[0, bin_size - 1]`.
+/// Models `std::min(bins->bin_size - 1, unsigned(std::max(0, int(quantized_center[j]))))`.
+#[inline(always)]
+pub fn sah_clamp_bin_base(q: i32, bin_size: u32) -> u32
+    requires { 1 ≤ bin_size }
+    ensures eq { result ≡ specs.sah_clamp_bin q bin_size }
+    ensures lt { result < bin_size }
+{
+    let nonneg: u32 = if q < 0 { 0u32 } else { q as u32 };
+    let last: u32 = bin_size - 1u32;
+    if nonneg < last { nonneg } else { last }
+}
+
+/// Compute linearized 3-axis SAH bin index `axis * bin_size + idx`.
+/// Proves exact formula and strict bound `< 3 * bin_size` via `dsp_core` `GridIndex.idx2d_lt`.
+#[inline(always)]
+pub fn sah_bin_idx_base(axis: u32, idx: u32, bin_size: u32) -> u32
+    requires { (axis < 3) × (idx < bin_size) × (bin_size ≤ 0x15555555) }
+    ensures eq { result ≡ specs.sah_bin_idx axis idx bin_size }
+    ensures bound { result < 3 * bin_size }
+{
+    axis * bin_size + idx
+}
+
+/// Checked 3-axis SAH bin index lookup modeling the fixed guard `if (bin_idx < bins->bin.size())`.
+/// Proves that every valid `(axis, idx)` with `axis in {0, 1, 2}` and `idx < bin_size`
+/// passes the `3 * bin_size` buffer check (unlike the buggy `< bin_size` check which drops Y and Z).
+#[inline(always)]
+pub fn sah_bin_idx_checked_base(axis: u32, idx: u32, bin_size: u32, buf_len: usize) -> Option<usize>
+    requires { (axis < 3) × (idx < bin_size) × (bin_size ≤ 0x15555555) × (buf_len ≡ 3 * bin_size) }
+    ensures { result ≡ Some (specs.sah_bin_idx axis idx bin_size) }
+{
+    let bin_idx: usize = (axis as usize) * (bin_size as usize) + (idx as usize);
+    if bin_idx < buf_len {
+        Some(bin_idx)
+    } else {
+        None
+    }
+}
+
+/// Batch 3-axis SAH bin index assignment for quantized primitive centers `(qx, qy, qz)`.
+/// Produces linearized indices in disjoint axis ranges:
+/// - `out_x[k] in [0, bin_size)`
+/// - `out_y[k] in [bin_size, 2 * bin_size)`
+/// - `out_z[k] in [2 * bin_size, 3 * bin_size)`
+#[inline(never)]
+pub fn sah_bin_assign_3axis_base(
+    qx: &[i32],
+    qy: &[i32],
+    qz: &[i32],
+    bin_size: u32,
+    out_x: &mut [u32],
+    out_y: &mut [u32],
+    out_z: &mut [u32],
+)
+    requires {
+        (1 ≤ bin_size)
+        × (bin_size ≤ 0x15555555)
+        × (length qy.now ≡ length qx.now)
+        × (length qz.now ≡ length qx.now)
+        × (length out_x.old ≡ length qx.now)
+        × (length out_y.old ≡ length qx.now)
+        × (length out_z.old ≡ length qx.now)
+    }
+    ensures lx { length out_x.new ≡ length qx.now }
+    ensures ly { length out_y.new ≡ length qx.now }
+    ensures lz { length out_z.new ≡ length qx.now }
+    ensures ex {
+        (k : ℕ) → k < length qx.now →
+            get_or out_x.new k 0 ≡ specs.sah_bin_idx 0 (specs.sah_clamp_bin (get_or qx.now k (pos 0)) bin_size) bin_size
+    }
+    ensures ey {
+        (k : ℕ) → k < length qx.now →
+            get_or out_y.new k 0 ≡ specs.sah_bin_idx 1 (specs.sah_clamp_bin (get_or qy.now k (pos 0)) bin_size) bin_size
+    }
+    ensures ez {
+        (k : ℕ) → k < length qx.now →
+            get_or out_z.new k 0 ≡ specs.sah_bin_idx 2 (specs.sah_clamp_bin (get_or qz.now k (pos 0)) bin_size) bin_size
+    }
+    ensures bx {
+        (k : ℕ) → k < length qx.now → get_or out_x.new k 0 < bin_size
+    }
+    ensures by {
+        (k : ℕ) → k < length qx.now →
+            (bin_size ≤ get_or out_y.new k 0) × (get_or out_y.new k 0 < 2 * bin_size)
+    }
+    ensures bz {
+        (k : ℕ) → k < length qx.now →
+            (2 * bin_size ≤ get_or out_z.new k 0) × (get_or out_z.new k 0 < 3 * bin_size)
+    }
+{
+    let n = qx.len();
+    let mut i: usize = 0;
+    'assign_base: while i < n {
+        let ix = sah_clamp_bin_base(qx[i], bin_size);
+        let iy = sah_clamp_bin_base(qy[i], bin_size);
+        let iz = sah_clamp_bin_base(qz[i], bin_size);
+        out_x[i] = sah_bin_idx_base(0u32, ix, bin_size);
+        out_y[i] = sah_bin_idx_base(1u32, iy, bin_size);
+        out_z[i] = sah_bin_idx_base(2u32, iz, bin_size);
+        i += 1;
+    }
+}
+
+/// Clear and accumulate 3-axis SAH bin counts across `3 * bin_size` bins.
+/// Proves exact per-axis count conservation: each of X (`[0, B)`), Y (`[B, 2B)`),
+/// and Z (`[2B, 3B)`) receives all `n` primitive contributions with zero drops and zero overflow.
+#[inline(never)]
+pub fn sah_bin_accumulate_3axis_base(
+    qx: &[i32],
+    qy: &[i32],
+    qz: &[i32],
+    bin_size: u32,
+    counts: &mut [u32],
+)
+    requires {
+        (1 ≤ bin_size)
+        × (bin_size ≤ 0x15555555)
+        × (length qy.now ≡ length qx.now)
+        × (length qz.now ≡ length qx.now)
+        × (length counts.old ≡ 3 * bin_size)
+        × (length qx.now ≤ 0xffffffff)
+    }
+    ensures len { length counts.new ≡ 3 * bin_size }
+    ensures vals {
+        counts.new ≡ specs.accum_3axis_spec qx.now qy.now qz.now bin_size (specs.zeros_list (3 * bin_size))
+    }
+{
+    let n = qx.len();
+    let total = counts.len();
+    let mut z: usize = 0;
+    'zero_base: while z < total {
+        counts[z] = 0u32;
+        z += 1;
+    }
+    let mut i: usize = 0;
+    'acc_base: while i < n {
+        let ix = sah_clamp_bin_base(qx[i], bin_size);
+        let iy = sah_clamp_bin_base(qy[i], bin_size);
+        let iz = sah_clamp_bin_base(qz[i], bin_size);
+        let bx = sah_bin_idx_base(0u32, ix, bin_size) as usize;
+        let by = sah_bin_idx_base(1u32, iy, bin_size) as usize;
+        let bz = sah_bin_idx_base(2u32, iz, bin_size) as usize;
+        counts[bx] = counts[bx] + 1u32;
+        counts[by] = counts[by] + 1u32;
+        counts[bz] = counts[bz] + 1u32;
+        i += 1;
+    }
+}
+
+#[test]
+fn test_nanort_base_smoke()
+    panics_only_if { ⊤ }
+{
+    // Clamp edge cases
+    assert_eq!(sah_clamp_bin_base(-10, 8u32), 0u32);
+    assert_eq!(sah_clamp_bin_base(0, 8u32), 0u32);
+    assert_eq!(sah_clamp_bin_base(3, 8u32), 3u32);
+    assert_eq!(sah_clamp_bin_base(7, 8u32), 7u32);
+    assert_eq!(sah_clamp_bin_base(99, 8u32), 7u32);
+    assert_eq!(sah_clamp_bin_base(5, 1u32), 0u32);
+
+    // 3-axis indexing and checked lookup
+    assert_eq!(sah_bin_idx_base(0u32, 3u32, 8u32), 3u32);
+    assert_eq!(sah_bin_idx_base(1u32, 3u32, 8u32), 11u32);
+    assert_eq!(sah_bin_idx_base(2u32, 3u32, 8u32), 19u32);
+    assert_eq!(sah_bin_idx_checked_base(0u32, 3u32, 8u32, 24), Some(3));
+    assert_eq!(sah_bin_idx_checked_base(1u32, 3u32, 8u32, 24), Some(11));
+    assert_eq!(sah_bin_idx_checked_base(2u32, 3u32, 8u32, 24), Some(19));
+
+    // Batch assign and accumulate across X, Y, Z axes
+    let qx = [-5i32, 0, 3, 7, 12];
+    let qy = [0i32, 2, 5, 7, -1];
+    let qz = [7i32, 6, 4, 1, 0];
+    let mut ox = [0u32; 5];
+    let mut oy = [0u32; 5];
+    let mut oz = [0u32; 5];
+    sah_bin_assign_3axis_base(&qx, &qy, &qz, 8u32, &mut ox, &mut oy, &mut oz);
+    assert_eq!(ox, [0u32, 0, 3, 7, 7]);
+    assert_eq!(oy, [8u32, 10, 13, 15, 8]);
+    assert_eq!(oz, [23u32, 22, 20, 17, 16]);
+
+    let mut counts = [99u32; 24];
+    sah_bin_accumulate_3axis_base(&qx, &qy, &qz, 8u32, &mut counts);
+    assert_eq!(counts[0], 2u32);
+    assert_eq!(counts[3], 1u32);
+    assert_eq!(counts[7], 2u32);
+    assert_eq!(counts[8], 2u32);
+    assert_eq!(counts[10], 1u32);
+    assert_eq!(counts[13], 1u32);
+    assert_eq!(counts[15], 1u32);
+    assert_eq!(counts[16], 1u32);
+    assert_eq!(counts[17], 1u32);
+    assert_eq!(counts[20], 1u32);
+    assert_eq!(counts[22], 1u32);
+    assert_eq!(counts[23], 1u32);
+}

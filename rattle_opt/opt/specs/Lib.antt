@@ -1,0 +1,7 @@
+-- SPDX-License-Identifier: MIT
+-- Re-exports nanort_base specifications (zero duplication).
+pub from Rattle.nanort_base.specs use
+    accum_3axis_prefix, accum_3axis_spec, accum_3axis_step,
+    axis_bin, box3d_out_idx, inc_at,
+    robust_max_spec, robust_min_spec,
+    sah_bin_idx, sah_clamp_bin, zeroed_prefix, zeros_list

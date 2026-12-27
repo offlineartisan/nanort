@@ -1,0 +1,217 @@
+-- SPDX-License-Identifier: MIT
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Auto use auto, with_elements
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_set_other
+from Rattle.dsp_core.specs.Lemmas.GridIndex use idx2d_eq, idx2d_lt
+from Rattle.nanort_opt.crate.needs use
+    sah_bin_accumulate_3axis_opt-overflow_add-counts-2-goal,
+    sah_bin_accumulate_3axis_opt-overflow_add-counts-3-goal,
+    sah_bin_accumulate_3axis_opt-overflow_add-counts-goal
+from Rattle.nanort_opt.specs use
+    accum_3axis_prefix, accum_3axis_step, inc_at, sah_bin_idx, sah_clamp_bin, zeroed_prefix, zeros_list
+from RattleGenerated.Prelude use List, Some, [], length, pos, refl, ℤ, ◌∷◌, ◌≡◌
+from native.List use elements, get_elem?, get_elem?-eq-get_or, get_or, length, lengths, set
+from std.Path use ap, sym, ◌∙◌
+
+pub sah_bin_idx_injective :
+    (axis1 idx1 axis2 idx2 bin_size : ℕ)
+    → idx1 < bin_size → idx2 < bin_size
+    → sah_bin_idx axis1 idx1 bin_size ≡ sah_bin_idx axis2 idx2 bin_size
+    → (axis1 ≡ axis2) × (idx1 ≡ idx2)
+sah_bin_idx_injective axis1 idx1 axis2 idx2 bin_size h1 h2 eq =
+    idx2d_eq idx1 axis1 idx2 axis2 bin_size h1 h2 eq
+
+pub sah_bin_idx_lt_3b :
+    (axis idx bin_size : ℕ)
+    → axis < 3 → idx < bin_size
+    → sah_bin_idx axis idx bin_size < 3 * bin_size
+sah_bin_idx_lt_3b axis idx bin_size hax hidx =
+    idx2d_lt idx axis bin_size 3 hidx hax
+
+pub sah_clamp_bin_lt :
+    (q : ℤ) (bin_size : ℕ)
+    → 1 ≤ bin_size → sah_clamp_bin q bin_size < bin_size
+sah_clamp_bin_lt _ _ hb = grind
+
+pub len_zeroed_prefix : (k : ℕ) (xs : List ℕ) → length (zeroed_prefix k xs) ≡ length xs
+len_zeroed_prefix zero xs = refl
+len_zeroed_prefix (suc k) xs = grind (lengths, len_zeroed_prefix k xs)
+
+pub len_zeros_list : (n : ℕ) → length (zeros_list n) ≡ n
+len_zeros_list zero = refl
+len_zeros_list (suc n) = grind (len_zeros_list n)
+
+pub get_or_zeroed_prefix :
+    (k : ℕ) (xs : List ℕ) (j : ℕ)
+    → j < k → k ≤ length xs
+    → get_or (zeroed_prefix k xs) j 0 ≡ 0
+get_or_zeroed_prefix zero _ _ hlt _ = absurd omega
+get_or_zeroed_prefix (suc k) xs j hlt hle =
+    grind (elements, lengths, len_zeroed_prefix k xs, get_or_zeroed_prefix k xs j)
+
+pub get_or_zeros_list : (n j : ℕ) → get_or (zeros_list n) j 0 ≡ 0
+get_or_zeros_list zero _ = refl
+get_or_zeros_list (suc n) zero = refl
+get_or_zeros_list (suc n) (suc j) = get_or_zeros_list n j
+
+list_eq_by_get_or :
+    (xs ys : List ℕ)
+    → length xs ≡ length ys
+    → ((j : ℕ) → j < length xs → get_or xs j 0 ≡ get_or ys j 0)
+    → xs ≡ ys
+list_eq_by_get_or [] [] _ _ = refl
+list_eq_by_get_or [] (_ ∷ _) hl _ = absurd omega
+list_eq_by_get_or (_ ∷ _) [] hl _ = absurd omega
+list_eq_by_get_or (x ∷ xs) (y ∷ ys) hl hf =
+    let h0 : x ≡ y = hf zero omega in
+    let htail : xs ≡ ys = list_eq_by_get_or xs ys omega (λ j hj. hf (suc j) omega) in
+    grind (h0, htail)
+
+pub zeroed_prefix_eq_zeros :
+    (xs : List ℕ) (n : ℕ) → length xs ≡ n
+    → zeroed_prefix n xs ≡ zeros_list n
+zeroed_prefix_eq_zeros xs n hl =
+    list_eq_by_get_or (zeroed_prefix n xs) (zeros_list n)
+        (len_zeroed_prefix n xs ∙ hl ∙ sym (len_zeros_list n))
+        (λ j hj.
+            let hjn : j < n = omega (hj, len_zeroed_prefix n xs, hl) in
+            get_or_zeroed_prefix n xs j hjn omega ∙ sym (get_or_zeros_list n j))
+
+accum_3axis_step_bound :
+    (qx qy qz : ℤ) (bin_size : ℕ) (counts : List ℕ) (m j : ℕ)
+    → 1 ≤ bin_size → length counts ≡ 3 * bin_size
+    → ((t : ℕ) → get_or counts t 0 ≤ m)
+    → get_or (accum_3axis_step qx qy qz bin_size counts) j 0 ≤ m + 1
+accum_3axis_step_bound qx qy qz bin_size counts m j hb hl hbound =
+    let ix = sah_clamp_bin qx bin_size in
+    let iy = sah_clamp_bin qy bin_size in
+    let iz = sah_clamp_bin qz bin_size in
+    let hix : ix < bin_size = sah_clamp_bin_lt qx bin_size hb in
+    let hiy : iy < bin_size = sah_clamp_bin_lt qy bin_size hb in
+    let hiz : iz < bin_size = sah_clamp_bin_lt qz bin_size hb in
+    let bx = sah_bin_idx 0 ix bin_size in
+    let by = sah_bin_idx 1 iy bin_size in
+    let bz = sah_bin_idx 2 iz bin_size in
+    let hbx : bx < length counts = omega (sah_bin_idx_lt_3b 0 ix bin_size omega hix, hl) in
+    let hby : by < length counts = omega (sah_bin_idx_lt_3b 1 iy bin_size omega hiy, hl) in
+    let hbz : bz < length counts = omega (sah_bin_idx_lt_3b 2 iz bin_size omega hiz, hl) in
+    let hxy : bx ≡ by → ⊥ = λ eq. omega (sah_bin_idx_injective 0 ix 1 iy bin_size hix hiy eq) in
+    let hxz : bx ≡ bz → ⊥ = λ eq. omega (sah_bin_idx_injective 0 ix 2 iz bin_size hix hiz eq) in
+    let hyz : by ≡ bz → ⊥ = λ eq. omega (sah_bin_idx_injective 1 iy 2 iz bin_size hiy hiz eq) in
+    grind (elements, lengths, hbx, hby, hbz, hxy, hxz, hyz, hbound j)
+
+pub accum_3axis_prefix_len :
+    (k : ℕ) (qx qy qz : List ℤ) (bin_size : ℕ) (counts : List ℕ)
+    → length (accum_3axis_prefix k qx qy qz bin_size counts) ≡ length counts
+accum_3axis_prefix_len zero _ _ _ _ _ = refl
+accum_3axis_prefix_len (suc k) qx qy qz bin_size counts =
+    grind (lengths, accum_3axis_prefix_len k qx qy qz bin_size counts)
+
+pub accum_3axis_prefix_bound :
+    (k : ℕ) (qx qy qz : List ℤ) (bin_size : ℕ) (counts : List ℕ) (j : ℕ)
+    → 1 ≤ bin_size → length counts ≡ 3 * bin_size
+    → ((t : ℕ) → get_or counts t 0 ≤ 0)
+    → get_or (accum_3axis_prefix k qx qy qz bin_size counts) j 0 ≤ k
+accum_3axis_prefix_bound zero _ _ _ _ _ j _ _ hz = hz j
+accum_3axis_prefix_bound (suc k) qx qy qz bin_size counts j hb hl hz =
+    let hpl : length (accum_3axis_prefix k qx qy qz bin_size counts) ≡ 3 * bin_size =
+        accum_3axis_prefix_len k qx qy qz bin_size counts ∙ hl in
+    let hstep = accum_3axis_step_bound
+        (get_or qx k (pos 0)) (get_or qy k (pos 0)) (get_or qz k (pos 0))
+        bin_size (accum_3axis_prefix k qx qy qz bin_size counts) k j hb hpl
+        (λ t. accum_3axis_prefix_bound k qx qy qz bin_size counts t hb hl hz) in
+    omega hstep
+
+some_eq_get_or :
+    (xs : List ℕ) (idx v : ℕ)
+    → idx < length xs
+    → get_elem? xs idx ≡ Some v
+    → v ≡ get_or xs idx 0
+some_eq_get_or xs idx v hlt heq =
+    let h = sym heq ∙ get_elem?-eq-get_or xs 0 hlt in
+    cc h
+
+pub sah_bin_accumulate_3axis_opt-overflow_add-counts {𝓁} : sah_bin_accumulate_3axis_opt-overflow_add-counts-goal {𝓁}
+sah_bin_accumulate_3axis_opt-overflow_add-counts known =
+    let hzero : (t : ℕ) → get_or (zeroed_prefix (3 * known.args.bin_size) known.args.counts.old) t 0 ≤ 0 =
+        λ t.
+            let eq = ap (λ xs. get_or xs t 0) (zeroed_prefix_eq_zeros known.args.counts.old (3 * known.args.bin_size) known.requires.4) in
+            omega (eq, get_or_zeros_list (3 * known.args.bin_size) t) in
+    let hbd = accum_3axis_prefix_bound
+        known.acc_opt.i known.args.qx.now known.args.qy.now known.args.qz.now
+        known.args.bin_size (zeroed_prefix (3 * known.args.bin_size) known.args.counts.old)
+        known.bx.result known.requires.0
+        (len_zeroed_prefix (3 * known.args.bin_size) known.args.counts.old ∙ known.requires.4)
+        hzero in
+    let hbx : known.bx.result < length known.acc_opt.counts =
+        omega (known.bx.is, known.sah_clamp_with_last.ensures.le, known.last_bin.is, known.acc_opt.invariant.1, known.requires.0) in
+    let hval : known.element-counts.value ≡ get_or (accum_3axis_prefix known.acc_opt.i known.args.qx.now known.args.qy.now known.args.qz.now known.args.bin_size (zeroed_prefix (3 * known.args.bin_size) known.args.counts.old)) known.bx.result 0 =
+        some_eq_get_or known.acc_opt.counts known.bx.result known.element-counts.value hbx known.element-counts.is
+        ∙ ap (λ xs. get_or xs known.bx.result 0) known.acc_opt.invariant.2 in
+    omega (hval, hbd, known.acc_opt-test.is, known.len-n.ensures.value, known.requires.5)
+
+pub sah_bin_accumulate_3axis_opt-overflow_add-counts-2 {𝓁} : sah_bin_accumulate_3axis_opt-overflow_add-counts-2-goal {𝓁}
+sah_bin_accumulate_3axis_opt-overflow_add-counts-2 known =
+    let hzero : (t : ℕ) → get_or (zeroed_prefix (3 * known.args.bin_size) known.args.counts.old) t 0 ≤ 0 =
+        λ t.
+            let eq = ap (λ xs. get_or xs t 0) (zeroed_prefix_eq_zeros known.args.counts.old (3 * known.args.bin_size) known.requires.4) in
+            omega (eq, get_or_zeros_list (3 * known.args.bin_size) t) in
+    let hbd = accum_3axis_prefix_bound
+        known.acc_opt.i known.args.qx.now known.args.qy.now known.args.qz.now
+        known.args.bin_size (zeroed_prefix (3 * known.args.bin_size) known.args.counts.old)
+        known.by.result known.requires.0
+        (len_zeroed_prefix (3 * known.args.bin_size) known.args.counts.old ∙ known.requires.4)
+        hzero in
+    let hne : known.bx.result ≡ known.by.result → ⊥ = λ eq.
+        omega (eq, known.bx.is, known.by.is, known.y_off.is, known.last_bin.is, known.sah_clamp_with_last.ensures.le, known.requires.0) in
+    let hget : get_elem? known.acc_opt.counts known.by.result ≡ get_elem? (set known.acc_opt.counts known.bx.result (known.element-counts.value + 1)) known.by.result =
+        sym (at_set_other known.acc_opt.counts known.bx.result known.by.result (known.element-counts.value + 1) (λ e. hne (sym e))) in
+    let hby : known.by.result < length known.acc_opt.counts =
+        omega (known.by.is, known.y_off.is, known.last_bin.is, known.sah_clamp_with_last-2.ensures.le, known.acc_opt.invariant.1, known.requires.0) in
+    let hval : known.element-counts-2.value ≡ get_or (accum_3axis_prefix known.acc_opt.i known.args.qx.now known.args.qy.now known.args.qz.now known.args.bin_size (zeroed_prefix (3 * known.args.bin_size) known.args.counts.old)) known.by.result 0 =
+        some_eq_get_or known.acc_opt.counts known.by.result known.element-counts-2.value hby (hget ∙ known.element-counts-2.is)
+        ∙ ap (λ xs. get_or xs known.by.result 0) known.acc_opt.invariant.2 in
+    omega (hval, hbd, known.acc_opt-test.is, known.len-n.ensures.value, known.requires.5)
+
+pub sah_bin_accumulate_3axis_opt-overflow_add-counts-3 {𝓁} : sah_bin_accumulate_3axis_opt-overflow_add-counts-3-goal {𝓁}
+sah_bin_accumulate_3axis_opt-overflow_add-counts-3 known =
+    let hzero : (t : ℕ) → get_or (zeroed_prefix (3 * known.args.bin_size) known.args.counts.old) t 0 ≤ 0 =
+        λ t.
+            let eq = ap (λ xs. get_or xs t 0) (zeroed_prefix_eq_zeros known.args.counts.old (3 * known.args.bin_size) known.requires.4) in
+            omega (eq, get_or_zeros_list (3 * known.args.bin_size) t) in
+    let hbd = accum_3axis_prefix_bound
+        known.acc_opt.i known.args.qx.now known.args.qy.now known.args.qz.now
+        known.args.bin_size (zeroed_prefix (3 * known.args.bin_size) known.args.counts.old)
+        known.bz.result known.requires.0
+        (len_zeroed_prefix (3 * known.args.bin_size) known.args.counts.old ∙ known.requires.4)
+        hzero in
+    let hxz : known.bx.result ≡ known.bz.result → ⊥ = λ eq.
+        omega (eq, known.bx.is, known.bz.is, known.z_off.is, known.last_bin.is, known.sah_clamp_with_last.ensures.le, known.requires.0) in
+    let hyz : known.by.result ≡ known.bz.result → ⊥ = λ eq.
+        omega (eq, known.by.is, known.bz.is, known.y_off.is, known.z_off.is, known.last_bin.is, known.sah_clamp_with_last-2.ensures.le, known.requires.0) in
+    let c1 = set known.acc_opt.counts known.bx.result (known.element-counts.value + 1) in
+    let hget1 : get_elem? c1 known.bz.result ≡ get_elem? (set c1 known.by.result (known.element-counts-2.value + 1)) known.bz.result =
+        sym (at_set_other c1 known.by.result known.bz.result (known.element-counts-2.value + 1) (λ e. hyz (sym e))) in
+    let hget0 : get_elem? known.acc_opt.counts known.bz.result ≡ get_elem? c1 known.bz.result =
+        sym (at_set_other known.acc_opt.counts known.bx.result known.bz.result (known.element-counts.value + 1) (λ e. hxz (sym e))) in
+    let hbz : known.bz.result < length known.acc_opt.counts =
+        omega (known.bz.is, known.z_off.is, known.last_bin.is, known.sah_clamp_with_last-3.ensures.le, known.acc_opt.invariant.1, known.requires.0) in
+    let hval : known.element-counts-3.value ≡ get_or (accum_3axis_prefix known.acc_opt.i known.args.qx.now known.args.qy.now known.args.qz.now known.args.bin_size (zeroed_prefix (3 * known.args.bin_size) known.args.counts.old)) known.bz.result 0 =
+        some_eq_get_or known.acc_opt.counts known.bz.result known.element-counts-3.value hbz (hget0 ∙ hget1 ∙ known.element-counts-3.is)
+        ∙ ap (λ xs. get_or xs known.bz.result 0) known.acc_opt.invariant.2 in
+    omega (hval, hbd, known.acc_opt-test.is, known.len-n.ensures.value, known.requires.5)
+
+pub ruleset default_tactic = (
+    with_elements, auto, elements, lengths,
+    idx2d_lt, idx2d_eq,
+    sah_bin_idx_lt_3b,
+    sah_clamp_bin_lt,
+    len_zeroed_prefix, len_zeros_list,
+    zeroed_prefix_eq_zeros,
+    accum_3axis_prefix_len,
+    accum_3axis_prefix_bound,
+    get_or_zeroed_prefix, get_or_zeros_list
+)
